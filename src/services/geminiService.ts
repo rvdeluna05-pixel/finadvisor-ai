@@ -51,6 +51,55 @@ function calculateATR() {
   return 0.015 + Math.random() * 0.02;
 }
 
+export async function getRiskAnalysis(
+  capital: number,
+  riskProfile: string,
+  sectors: string[],
+  horizon: string
+): Promise<string> {
+  const modelText = "gemini-3-flash-preview";
+  const prompt = `
+    Eres un asesor financiero experto con tono profesional pero accesible.
+    
+    El usuario ha configurado su portafolio con los siguientes parámetros:
+    - Capital inicial: $${capital.toLocaleString()} USD
+    - Perfil de riesgo: ${riskProfile}
+    - Sectores seleccionados: ${sectors.join(", ")}
+    - Horizonte de inversión: ${horizon}
+    
+    Genera un análisis BREVE (máximo 4 puntos) y PERSONALIZADO sobre el perfil de riesgo elegido.
+    Incluye:
+    1. ✅ Por qué este perfil puede ser adecuado para su configuración
+    2. ⚠️ Los principales riesgos que debe considerar con este perfil
+    3. 📊 Cómo su capital y sectores interactúan con este nivel de riesgo
+    4. 💡 Una recomendación final concreta
+    
+    Sé DIRECTO, usa lenguaje simple, menciona sus sectores y capital específicos.
+    Responde en ESPAÑOL en formato markdown con bullets cortos. Máximo 120 palabras total.
+  `;
+
+  try {
+    const response = await ai.models.generateContent({
+      model: modelText,
+      contents: prompt,
+    });
+
+    if (!response || !response.text) {
+      throw new Error("No response from AI");
+    }
+
+    return response.text.trim();
+  } catch (error: any) {
+    console.error("Error generating risk analysis:", error);
+    const fallbacks: Record<string, string> = {
+      "Agresivo": "**Perfil Agresivo:** Buscas rendimientos máximos asumiendo alta volatilidad. Con sectores como Crypto e IA, las ganancias pueden ser exponenciales pero también las pérdidas. Asegúrate de no invertir dinero que necesites a corto plazo.",
+      "Moderado": "**Perfil Moderado:** Equilibras crecimiento y protección. Tu selección de sectores ofrece diversificación sana. Mantén este perfil si tu horizonte es de mediano a largo plazo.",
+      "Conservador": "**Perfil Conservador:** Priorizas la preservación del capital. Con ETFs y sectores estables, minimizas el riesgo pero también el potencial de ganancia exponencial. Ideal para horizontes cortos."
+    };
+    return fallbacks[riskProfile] || "Análisis no disponible temporalmente.";
+  }
+}
+
 export async function getInvestmentDecision(
   config: UserConfig,
   currentPortfolio: any[],

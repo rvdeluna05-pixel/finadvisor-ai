@@ -55,7 +55,7 @@ import {
   MLMetrics,
   TradingTimeframe
 } from "./types";
-import { getInvestmentDecision } from "./services/geminiService";
+import { getInvestmentDecision, getRiskAnalysis } from "./services/geminiService";
 import { auth, signInWithGoogle, signOut } from "./lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
 
@@ -174,6 +174,33 @@ export default function App() {
   const [assetAnalysis, setAssetAnalysis] = useState<string | null>(null);
   const [isAnalyzingAsset, setIsAnalyzingAsset] = useState(false);
 
+  // Risk analysis panel (Step 4 onboarding)
+  const [riskAnalysisText, setRiskAnalysisText] = useState<string | null>(null);
+  const [isLoadingRiskAnalysis, setIsLoadingRiskAnalysis] = useState(false);
+  const [showRiskAnalysis, setShowRiskAnalysis] = useState(false);
+
+  const handleFetchRiskAnalysis = async () => {
+    if (riskAnalysisText) {
+      setShowRiskAnalysis(prev => !prev);
+      return;
+    }
+    setShowRiskAnalysis(true);
+    setIsLoadingRiskAnalysis(true);
+    try {
+      const text = await getRiskAnalysis(
+        parseFloat(formInitialAmount),
+        formRisk,
+        formSectors,
+        formHorizon
+      );
+      setRiskAnalysisText(text);
+    } catch (e) {
+      setRiskAnalysisText("No se pudo obtener el análisis. Intenta de nuevo.");
+    } finally {
+      setIsLoadingRiskAnalysis(false);
+    }
+  };
+
   // Efecto para mantener el historial de riqueza total
   useEffect(() => {
     if (config) {
@@ -194,8 +221,6 @@ export default function App() {
   ]);
   const [formHorizon, setFormHorizon] = useState<InvestmentHorizon>(InvestmentHorizon.LONG);
   const [formTimeframe, setFormTimeframe] = useState<string>("H1"); // TradingTimeframe.H1
-  const [formStopLoss, setFormStopLoss] = useState<string>("8");
-  const [formTakeProfit, setFormTakeProfit] = useState<string>("15");
   const timerRef = useRef<any>(null);
 
   // Efecto para generar análisis profundo automático al entrar a la vista
@@ -331,9 +356,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
       riskProfile: formRisk,
       sectors: formSectors,
       horizon: formHorizon,
-      timeframe: formTimeframe as TradingTimeframe,
-      stopLoss: parseFloat(formStopLoss),
-      takeProfit: parseFloat(formTakeProfit)
+      timeframe: formTimeframe as TradingTimeframe
     };
     setConfig(finalConfig);
     const initialCapital = finalConfig.initialAmount;
@@ -789,7 +812,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
             {step === 0 && (
               <motion.div key="step0" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
                 <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2 ml-1">Capital de Inversión Inicial</label>
-                <div className="relative mb-10">
+                <div className="relative mb-4">
                   <span className="absolute left-6 top-1/2 -translate-y-1/2 text-blue-600 font-bold text-2xl font-mono">$</span>
                   <input 
                     type="number"
@@ -798,6 +821,37 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                     className="w-full bg-slate-50 border border-slate-200 rounded-3xl py-6 pl-14 pr-6 font-bold text-2xl focus:ring-4 focus:ring-blue-100 outline-none transition-all text-slate-900"
                   />
                 </div>
+
+                {/* Advertencias de capital */}
+                {parseFloat(formInitialAmount) >= 100000 && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="mb-4 p-4 bg-red-50 border border-red-200 rounded-2xl flex gap-3 items-start"
+                  >
+                    <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-bold text-red-700 mb-1">⚠️ Capital muy elevado detectado</p>
+                      <p className="text-[11px] text-red-600 leading-snug">Estás ingresando más de $100,000. Recuerda que esta es una <strong>simulación educativa</strong>. Nunca inviertas dinero real que no puedas permitirte perder.</p>
+                    </div>
+                  </motion.div>
+                )}
+
+                {parseFloat(formInitialAmount) >= 50000 && parseFloat(formInitialAmount) < 100000 && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-2xl flex gap-3 items-start"
+                  >
+                    <AlertTriangle className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-bold text-amber-700 mb-1">⚠️ Capital significativo</p>
+                      <p className="text-[11px] text-amber-700 leading-snug">Montos mayores a $50,000 implican mayor exposición al riesgo. Asegúrate de elegir un perfil de riesgo acorde a tu situación financiera real.</p>
+                    </div>
+                  </motion.div>
+                )}
+
+                <div className="mb-10" />
                 <button 
                   onClick={() => setStep(1)}
                   className="w-full bg-slate-900 text-white hover:bg-slate-800 py-5 rounded-[1.25rem] font-bold transition-all flex items-center justify-center gap-2 shadow-xl shadow-slate-900/10 active:scale-95"
@@ -885,18 +939,20 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                   ))}
                 </div>
 
-                <div className="mb-10">
-                  <label className="block text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-3 ml-1 text-center">Configuración de Stop Loss</label>
-                  <div className="relative">
-                    <input 
-                      type="number"
-                      value={formStopLoss}
-                      onChange={(e) => setFormStopLoss(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl py-4.5 px-6 outline-none text-xl font-bold text-center text-slate-900 focus:ring-4 focus:ring-blue-100 transition-all font-mono"
-                    />
-                    <span className="absolute right-6 top-1/2 -translate-y-1/2 text-slate-400 text-lg font-bold">%</span>
-                  </div>
-                </div>
+                {/* Advertencia: sectores de alto riesgo seleccionados */}
+                {(formSectors.includes(InvestmentSector.CRYPTO) || formSectors.includes(InvestmentSector.AI_ROBOTICS)) && formRisk === RiskProfile.AGGRESSIVE && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="mb-6 p-4 bg-red-50 border border-red-200 rounded-2xl flex gap-3 items-start"
+                  >
+                    <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-bold text-red-700 mb-1">⚠️ Combinación de alto riesgo</p>
+                      <p className="text-[11px] text-red-600 leading-snug">Has seleccionado sectores volátiles (Crypto / IA & Robótica) con un perfil <strong>Agresivo</strong>. Esta combinación puede generar pérdidas significativas en mercados bajistas. Solo para inversores con experiencia avanzada.</p>
+                    </div>
+                  </motion.div>
+                )}
 
                 <button 
                   onClick={() => setStep(4)}
@@ -909,8 +965,8 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
 
             {step === 4 && (
               <motion.div key="step4" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
-                <div className="mb-10 text-center">
-                  <h3 className="text-xl font-bold mb-8 flex items-center justify-center gap-3 text-blue-600 tracking-tight">
+                <div className="mb-8 text-center">
+                  <h3 className="text-xl font-bold mb-6 flex items-center justify-center gap-3 text-blue-600 tracking-tight">
                     <Zap className="w-6 h-6 animate-pulse" /> Confirmación Analítica
                   </h3>
                   <div className="space-y-4 bg-slate-50 p-8 rounded-[2rem] border border-slate-200 text-[11px] text-left">
@@ -919,15 +975,82 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                       <span className="font-bold text-xl text-slate-900 tracking-tight">${parseFloat(formInitialAmount).toLocaleString()}</span>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
-                      <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm text-center">
-                        <span className="text-slate-400 font-bold uppercase tracking-widest block mb-2 text-[9px]">Riesgo</span>
-                        <span className="font-bold text-slate-900">{formRisk}</span>
-                      </div>
+                      {/* Riesgo - Semáforo Interactivo */}
+                      <button
+                        onClick={handleFetchRiskAnalysis}
+                        className={cn(
+                          "p-5 rounded-[2rem] border-2 shadow-lg text-left transition-all group relative overflow-hidden active:scale-95 flex flex-col justify-between h-full",
+                          formRisk === RiskProfile.AGGRESSIVE
+                            ? "bg-red-50/50 border-red-200 hover:border-red-400 hover:shadow-red-200/50"
+                            : formRisk === RiskProfile.MODERATE
+                            ? "bg-amber-50/50 border-amber-200 hover:border-amber-400 hover:shadow-amber-200/50"
+                            : "bg-green-50/50 border-green-200 hover:border-green-400 hover:shadow-green-200/50"
+                        )}
+                      >
+                        <div>
+                          <span className="text-slate-400 font-bold uppercase tracking-[0.2em] block mb-2 text-[8px]">Estrategia</span>
+                          <div className={cn(
+                            "inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-tighter mb-2",
+                            formRisk === RiskProfile.AGGRESSIVE ? "bg-red-500 text-white" : formRisk === RiskProfile.MODERATE ? "bg-amber-500 text-white" : "bg-green-600 text-white"
+                          )}>
+                            <div className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                            {formRisk}
+                          </div>
+                        </div>
+                        
+                        <div className={cn(
+                          "text-[9px] font-bold flex items-center gap-1.5 mt-4 transition-all group-hover:translate-x-1",
+                          formRisk === RiskProfile.AGGRESSIVE ? "text-red-600" : formRisk === RiskProfile.MODERATE ? "text-amber-600" : "text-green-700"
+                        )}>
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{showRiskAnalysis ? "Ocultar Análisis" : "Análisis IA Quant"}</span>
+                          <ArrowRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </div>
+                      </button>
                       <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm text-center">
                         <span className="text-slate-400 font-bold uppercase tracking-widest block mb-2 text-[9px]">Horizonte</span>
                         <span className="font-bold text-slate-900">{formHorizon}</span>
                       </div>
                     </div>
+
+                    {/* Panel de análisis IA expandible */}
+                    <AnimatePresence>
+                      {showRiskAnalysis && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: "auto" }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.3, ease: "easeInOut" }}
+                          className="overflow-hidden"
+                        >
+                          <div className={cn(
+                            "p-4 rounded-2xl border mt-1 text-[11px] leading-relaxed",
+                            formRisk === RiskProfile.AGGRESSIVE
+                              ? "bg-red-50 border-red-200"
+                              : formRisk === RiskProfile.MODERATE
+                              ? "bg-amber-50 border-amber-200"
+                              : "bg-green-50 border-green-200"
+                          )}>
+                            <div className="flex items-center gap-2 mb-3">
+                              <BrainCircuit className={cn("w-4 h-4", formRisk === RiskProfile.AGGRESSIVE ? "text-red-500" : formRisk === RiskProfile.MODERATE ? "text-amber-500" : "text-green-500")} />
+                              <span className={cn("text-[9px] font-bold uppercase tracking-widest", formRisk === RiskProfile.AGGRESSIVE ? "text-red-600" : formRisk === RiskProfile.MODERATE ? "text-amber-600" : "text-green-600")}>
+                                Análisis IA · Perfil {formRisk}
+                              </span>
+                            </div>
+                            {isLoadingRiskAnalysis ? (
+                              <div className="flex items-center gap-3 py-2">
+                                <div className={cn("w-4 h-4 border-2 border-t-transparent rounded-full animate-spin flex-shrink-0", formRisk === RiskProfile.AGGRESSIVE ? "border-red-400" : formRisk === RiskProfile.MODERATE ? "border-amber-400" : "border-green-400")} />
+                                <span className="text-slate-500 text-[10px] font-medium">Gemini está analizando tu perfil...</span>
+                              </div>
+                            ) : (
+                              <div className={cn("prose prose-xs max-w-none", formRisk === RiskProfile.AGGRESSIVE ? "text-red-800" : formRisk === RiskProfile.MODERATE ? "text-amber-800" : "text-green-800")}>
+                                <Markdown>{riskAnalysisText || ""}</Markdown>
+                              </div>
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                     <div className="border-t border-slate-200 pt-6">
                       <span className="text-slate-400 block mb-3 font-bold uppercase tracking-widest text-[9px]">Sectores Estratégicos</span>
                       <div className="flex flex-wrap gap-2">
@@ -939,10 +1062,41 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                       </div>
                     </div>
                   </div>
-                  <p className="mt-8 text-[11px] text-slate-400 leading-relaxed max-w-[280px] mx-auto font-medium">
-                    Al confirmar, el sistema de Inteligencia Artificial ejecutará automáticamente tu estrategia.
-                  </p>
                 </div>
+
+                {/* Advertencias finales de confirmación */}
+                {formRisk === RiskProfile.AGGRESSIVE && parseFloat(formInitialAmount) >= 50000 && (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.97 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className="mb-4 p-5 bg-red-50 border-2 border-red-300 rounded-2xl flex gap-3 items-start"
+                  >
+                    <AlertTriangle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-bold text-red-700 mb-1">🚨 Estrategia de alto riesgo confirmada</p>
+                      <p className="text-[11px] text-red-600 leading-snug">Combinas un <strong>capital alto (${parseFloat(formInitialAmount).toLocaleString()})</strong> con perfil <strong>Agresivo</strong>. En escenarios bajistas, podrías experimentar pérdidas superiores al 30%. Esta simulación es solo educativa — no inviertas dinero real basándote en estos resultados.</p>
+                    </div>
+                  </motion.div>
+                )}
+
+                {formRisk === RiskProfile.AGGRESSIVE && parseFloat(formInitialAmount) < 50000 && (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.97 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-2xl flex gap-3 items-start"
+                  >
+                    <AlertTriangle className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-bold text-amber-700 mb-1">⚠️ Perfil Agresivo activo</p>
+                      <p className="text-[11px] text-amber-700 leading-snug">Has elegido una estrategia de alto riesgo. La IA buscará rendimientos máximos asumiendo mayor volatilidad. Revisa periódicamente el desempeño de tu portafolio.</p>
+                    </div>
+                  </motion.div>
+                )}
+
+                <p className="mb-6 text-[11px] text-slate-400 leading-relaxed text-center font-medium">
+                  Al confirmar, el sistema de IA ejecutará automáticamente tu estrategia.
+                </p>
+
                 <div className="space-y-3">
                   <button 
                     onClick={startOnboarding}
@@ -1012,7 +1166,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
               animate={{ x: 0, opacity: 1 }}
               exit={{ x: 400, opacity: 0 }}
               transition={{ type: "spring", damping: 25, stiffness: 200 }}
-              className="fixed top-0 right-0 bottom-0 w-full md:w-[400px] bg-white z-[90] p-12 flex flex-col shadow-2xl"
+              className="fixed top-0 right-0 bottom-0 w-full md:w-[400px] bg-white z-[90] p-8 md:p-12 flex flex-col shadow-2xl overflow-y-auto"
             >
               <div className="flex items-center justify-end gap-4 mb-20">
                 <div className="text-right">
@@ -1053,6 +1207,23 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                     </div>
                   </motion.button>
                 ))}
+
+                <div className="h-px bg-slate-100 my-6 mx-6" />
+                
+                <button 
+                  onClick={() => {
+                    setConfig(null);
+                    setStep(0);
+                    setIsMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-5 px-6 py-5 rounded-3xl text-blue-600 hover:bg-blue-50 transition-all text-left group border border-dashed border-blue-200"
+                >
+                  <Settings className="w-6 h-6" />
+                  <div>
+                    <p className="text-sm font-bold uppercase tracking-widest">Cambiar Estrategia</p>
+                    <p className="text-[10px] mt-1 text-blue-400 font-medium">Reconfigurar capital y riesgo</p>
+                  </div>
+                </button>
               </nav>
 
               <div className="mt-auto space-y-8">
@@ -1078,7 +1249,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
 
                 <button 
                   onClick={handleLogout}
-                  className="w-full flex items-center justify-center gap-3 px-6 py-4 text-red-500 hover:bg-red-50 transition-all rounded-[1.5rem] text-xs font-bold uppercase tracking-[0.3em] border border-transparent hover:border-red-100"
+                  className="w-full flex items-center justify-center gap-3 px-6 py-5 bg-red-600 text-white hover:bg-red-700 transition-all rounded-[2rem] text-sm font-bold uppercase tracking-[0.2em] shadow-xl shadow-red-500/20 active:scale-95"
                 >
                   <LogOut className="w-5 h-5" /> Salir de la terminal
                 </button>
@@ -1097,7 +1268,15 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
               </div>
               <h1 className="text-3xl font-bold text-slate-900 tracking-tight">Bienvenido, {user?.displayName?.split(" ")[0]}</h1>
             </div>
-            <p className="text-sm text-slate-500 font-medium">Gestión algorítmica de activos en tiempo real.</p>
+            <div className="flex items-center gap-3">
+              <p className="text-sm text-slate-500 font-medium">Gestión algorítmica de activos en tiempo real.</p>
+              <button 
+                onClick={() => { setConfig(null); setStep(0); }}
+                className="text-[10px] font-bold text-blue-600 hover:underline flex items-center gap-1 uppercase tracking-widest"
+              >
+                <Settings className="w-3 h-3" /> Reconfigurar
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-6">
@@ -1454,39 +1633,16 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                   </p>
                 </section>
 
-                <section className="glass-panel rounded-3xl p-8 relative overflow-hidden h-[340px] bg-white">
-                  <h3 className="font-bold flex items-center gap-3 text-slate-900 text-sm tracking-tight mb-8">
-                    <AlertTriangle className="w-4 h-4 text-blue-600" /> MONITOREO_DE_RIESGO
-                  </h3>
-                  <div className="space-y-8">
-                     <div>
-                        <div className="flex justify-between text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3">
-                           <span>Umbral Stop Loss</span>
-                           <span className="text-red-500">{config.stopLoss}%</span>
-                        </div>
-                        <div className="h-2 bg-slate-100 rounded-full p-0.5 border border-slate-200">
-                           <div className="h-full bg-red-500/40 rounded-full" style={{ width: `${config.stopLoss}%` }} />
-                        </div>
-                     </div>
-                     <div>
-                        <div className="flex justify-between text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3">
-                           <span>Objetivo Take Profit</span>
-                           <span className="text-green-600">{(config as any).takeProfit || 15}%</span>
-                        </div>
-                        <div className="h-2 bg-slate-100 rounded-full p-0.5 border border-slate-200">
-                           <div className="h-full bg-green-500/40 rounded-full" style={{ width: `${(config as any).takeProfit || 15}%` }} />
-                        </div>
-                     </div>
-                     <div className="pt-6 border-t border-slate-50">
-                        <div className="flex items-center gap-3 text-blue-600 mb-4">
-                           <ShieldCheck className="w-5 h-5" />
-                           <span className="text-[11px] font-bold uppercase tracking-widest">PROTECCIÓN_ACTIVA</span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 leading-relaxed">
-                          La IA recalcula los stops dinámicos basados en la volatilidad (ATR) cada 60 segundos.
-                        </p>
-                     </div>
+                <section className="glass-panel rounded-3xl p-8 relative overflow-hidden h-[340px] bg-white flex flex-col justify-center items-center text-center">
+                  <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-600 mb-6">
+                    <ShieldCheck className="w-8 h-8" />
                   </div>
+                  <h3 className="font-bold text-slate-900 text-sm tracking-tight mb-2 uppercase tracking-widest">
+                    PROTECCIÓN_ACTIVA_IA
+                  </h3>
+                  <p className="text-[11px] text-slate-500 leading-relaxed max-w-[200px]">
+                    El motor cuántico recalcula posiciones y gestiona el riesgo dinámicamente cada 60 segundos basado en la volatilidad real (ATR).
+                  </p>
                 </section>
               </div>
             </motion.div>
@@ -1959,7 +2115,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                           <BrainCircuit className="w-3 h-3 text-purple-600" /> ¿En qué te ayuda esta matriz?
                        </h5>
                        <p className="text-[10px] text-slate-500 leading-relaxed">
-                          Clasifica el <strong>comportamiento atípico</strong> de tus activos. Te ayuda a detectar si la volatilidad es "ruido blanco" (normal) o un cambio estructural en el mercado. Si ves una concentración en clústeres altos (derecha), es señal de que podrías necesitar ajustar tu Stop Loss o reducir exposición.
+                          Clasifica el <strong>comportamiento atípico</strong> de tus activos. Te ayuda a detectar si la volatilidad es "ruido blanco" (normal) o un cambio estructural en el mercado. Si ves una concentración en clústeres altos (derecha), es señal de que podrías necesitar reducir la exposición.
                        </p>
                     </div>
 

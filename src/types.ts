@@ -101,6 +101,4 @@ export interface UserConfig {
   sectors: InvestmentSector[];
   horizon: InvestmentHorizon;
   timeframe: TradingTimeframe;
-  stopLoss: number;
-  takeProfit: number;
 }

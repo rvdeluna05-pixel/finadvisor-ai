@@ -38,6 +38,8 @@ export interface PortfolioItem {
   name: string;
   amount: number;
   value: number;
+  price: number;
+  changePercent: number;
   initialAllocation: number;
   change24h: number;
   sector: InvestmentSector;

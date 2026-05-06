@@ -11,6 +11,7 @@ import {
   ArrowRight, 
   CheckCircle2, 
   ShieldCheck,
+  ShieldAlert,
   Zap,
   Globe,
   Coins,
@@ -24,7 +25,7 @@ import {
   Sparkles,
   Menu
 } from "lucide-react";
-import Markdown from "react-markdown";
+import ReactMarkdown from "react-markdown";
 import { 
   AreaChart, 
   Area, 
@@ -204,10 +205,17 @@ export default function App() {
   // Efecto para mantener el historial de riqueza total
   useEffect(() => {
     if (config) {
-      const wealth = balance + portfolio.reduce((sum, item) => sum + item.value, 0);
+      const portfolioValue = portfolio.reduce((sum, item) => sum + item.value, 0);
+      const wealth = balance + portfolioValue;
       setChartData(prev => {
-        const newData = [...prev, { name: new Date().toLocaleTimeString(), value: wealth }];
-        return newData.slice(-30); // Limitar a 30 puntos
+        const newData = [...prev, { 
+          name: new Date().toLocaleTimeString(), 
+          value: wealth,
+          invested: portfolioValue,
+          cash: balance,
+          profit: wealth - (config?.initialAmount || 0)
+        }];
+        return newData.slice(-30);
       });
     }
   }, [balance, portfolio, config]);
@@ -277,7 +285,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
       };
       fetchDeepAnalysis();
     }
-  }, [currentView, config, portfolio, globalAnalysis, isGeneratingAnalysis]);
+  }, [currentView, config, portfolio.length]);
 
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -298,6 +306,18 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
         setLoginError(`Error (${error.code || 'unknown'}): ${error.message || 'Error al conectar con Google'}`);
       }
     }
+  };
+
+  // Precios base realistas para la simulación
+  const INITIAL_MARKET_PRICES: Record<string, number> = {
+    "AAPL": 182.50, "MSFT": 415.20, "GOOGL": 168.40, 
+    "NVDA": 895.00, "TSLA": 178.20, "ASML": 920.00,
+    "PLD": 115.40, "AMT": 185.20, "EQIX": 780.00,
+    "JNJ": 155.30, "PFE": 27.40, "UNH": 490.50,
+    "XOM": 120.10, "CVX": 160.40, "SHEL": 70.20,
+    "BTC": 64500.00, "ETH": 3450.00, "COIN": 225.40,
+    "SPY": 515.20, "QQQ": 440.50, "VTI": 255.10,
+    "ENPH": 115.30, "FSLR": 180.40, "PLUG": 3.20
   };
 
   const generateInitialMLMetrics = (): MLMetrics => ({
@@ -345,6 +365,8 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
     return portfolio.map(item => ({
       name: item.symbol,
       value: item.value,
+      price: item.price || 0,
+      changePercent: item.changePercent || 0,
       sector: item.sector
     })).sort((a, b) => b.value - a.value);
   }, [portfolio]);
@@ -404,14 +426,17 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
     targetStocks.forEach((stock, idx) => {
       const stockWeight = normalizedWeights[idx];
       const allocation = initialCapital * stockWeight;
-      const price = 100 + Math.random() * 400;
+      const basePrice = INITIAL_MARKET_PRICES[stock.symbol] || (100 + Math.random() * 400);
+      const price = basePrice + (Math.random() * 2 - 1); // Ruido inicial
       const amount = allocation / price;
 
       initialAllocations.push({
         symbol: stock.symbol,
         name: stock.name,
         amount,
+        price: price,
         value: allocation,
+        changePercent: (Math.random() * 2) - 1,
         initialAllocation: allocation,
         change24h: (Math.random() * 3) - 1.5,
         sector: stock.sector as InvestmentSector,
@@ -477,17 +502,20 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
 
     // Simulación de cambios de precio y ATR
     setPortfolio(prev => prev.map(item => {
-      const change = (Math.random() * 6) - 3; // -3% a +3%
-      const newValue = item.value * (1 + change / 100);
+      const change = (Math.random() * 2) - 1; // -1% a +1% para mayor realismo
+      const newPrice = item.price * (1 + change / 100);
+      const newValue = item.amount * newPrice;
       const atr = 0.01 + Math.random() * 0.04;
       
-      if (change < -5) {
+      if (change < -4) {
         setRiskAlert(`⚠️ ALERTA VOLATILIDAD: ${item.symbol} presenta caída brusca de ${change.toFixed(2)}%`);
       }
 
       return {
         ...item,
+        price: newPrice,
         value: newValue,
+        changePercent: change,
         change24h: item.change24h + change,
         volatilityATR: atr
       };
@@ -510,6 +538,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                 ...p,
                 amount: p.amount + decision.amount,
                 value: (p.amount + decision.amount) * decision.price,
+                price: decision.price,
                 initialAllocation: p.initialAllocation + cost
               } : p);
             }
@@ -518,9 +547,11 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
               name: decision.name,
               amount: decision.amount,
               value: decision.amount * decision.price,
+              price: decision.price,
+              changePercent: 0,
               initialAllocation: cost,
-              change24h: (Math.random() * 2) - 1,
-              sector: (decision.sector as InvestmentSector) || formSectors[0],
+              change24h: 0,
+              sector: (decision.sector as InvestmentSector) || config.sectors[0],
               volatilityATR: 0.02
             }];
           });
@@ -553,7 +584,8 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
           setPortfolio(prev => prev.map(p => p.symbol === decision.symbol ? {
             ...p,
             amount: p.amount - decision.amount,
-            value: (p.amount - decision.amount) * decision.price
+            value: (p.amount - decision.amount) * decision.price,
+            price: decision.price
           } : p).filter(p => p.amount > 0));
           setHistory(prev => [{
             id: Math.random().toString(36).substr(2, 9),
@@ -629,12 +661,14 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
   const [marketTimeframe, setMarketTimeframe] = useState<"1D" | "1W" | "1M">("1D");
 
   const generateCandlestickData = (count: number) => {
-    let price = 400;
+    let price = config?.initialAmount || 10000;
     return Array.from({ length: count }).map((_, i) => {
       const open = price;
-      const close = price + (Math.random() * 20 - 10);
-      const high = Math.max(open, close) + Math.random() * 5;
-      const low = Math.min(open, close) - Math.random() * 5;
+      const volatility = config?.riskProfile === RiskProfile.AGGRESSIVE ? 0.03 : 0.01;
+      const change = (Math.random() * 2 - 1) * volatility;
+      const close = price * (1 + change);
+      const high = Math.max(open, close) * (1 + Math.random() * 0.005);
+      const low = Math.min(open, close) * (1 - Math.random() * 0.005);
       price = close;
       return { 
         time: i, 
@@ -643,12 +677,46 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
         high, 
         low, 
         range: [low, high],
-        candlestick: [open, close]
+        candlestick: [open, close],
+        value: open, // Usamos el precio del momento de la vela
+        invested: open * 0.8, // Estimación histórica
+        cash: open * 0.2,
+        profit: open - (config?.initialAmount || 10000)
       };
     });
   };
 
   const candlestickData = generateCandlestickData(marketTimeframe === "1D" ? 30 : (marketTimeframe === "1W" ? 60 : 90));
+
+  const CustomTooltip = ({ active, payload }: any) => {
+    if (active && payload && payload.length) {
+      const data = payload[0].payload;
+      return (
+        <div className="glass-panel p-5 rounded-[2rem] text-[10px] space-y-3 font-bold bg-white border border-slate-200 shadow-2xl min-w-[180px]">
+          <div className="text-slate-400 border-b border-slate-100 pb-2 mb-2 uppercase tracking-[0.2em] font-black">Estado_Temporal</div>
+          <div className="flex justify-between gap-6">
+            <span className="text-slate-500">PATRIMONIO:</span> 
+            <span className="text-blue-600 font-mono">${(data.value || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+          </div>
+          <div className="flex justify-between gap-6">
+            <span className="text-slate-500">INVERTIDO:</span> 
+            <span className="text-slate-900 font-mono">${(data.invested || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+          </div>
+          <div className="flex justify-between gap-6">
+            <span className="text-slate-500">EFECTIVO:</span> 
+            <span className="text-slate-900 font-mono">${(data.cash || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+          </div>
+          <div className="flex justify-between gap-6 pt-2 border-t border-slate-50">
+            <span className="text-slate-500 font-black">PNL_TOTAL:</span> 
+            <span className={cn("font-mono font-black", (data.profit || 0) >= 0 ? "text-green-600" : "text-red-500")}>
+              {(data.profit || 0) >= 0 ? "+" : ""}${(data.profit || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+            </span>
+          </div>
+        </div>
+      );
+    }
+    return null;
+  };
 
   const CustomCandlestickTooltip = ({ active, payload }: any) => {
     if (active && payload && payload.length) {
@@ -657,9 +725,12 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
         <div className="glass-panel p-4 rounded-2xl text-[10px] space-y-1 font-bold bg-white border border-slate-200 shadow-sm">
           <div className="text-slate-400 border-b border-slate-100 pb-2 mb-2 uppercase tracking-widest">Feed_T{data.time}</div>
           <div className="flex justify-between gap-6"><span>OPEN:</span> <span className="text-slate-900 font-mono">${data.open.toFixed(2)}</span></div>
-          <div className="flex justify-between gap-6"><span>HIGH:</span> <span className="text-green-600 font-mono">${data.high.toFixed(2)}</span></div>
-          <div className="flex justify-between gap-6"><span>LOW:</span> <span className="text-red-600 font-mono">${data.low.toFixed(2)}</span></div>
+          <div className="flex justify-between gap-6"><span>ALTO:</span> <span className="text-green-600 font-mono">${data.high.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></div>
+          <div className="flex justify-between gap-6"><span>BAJO:</span> <span className="text-red-500 font-mono">${data.low.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span></div>
           <div className="flex justify-between gap-6"><span>CLOSE:</span> <span className="text-slate-900 font-mono">${data.close.toFixed(2)}</span></div>
+          <div className="flex justify-between gap-6 pt-2 border-t border-slate-100">
+            <span>VOLUMEN:</span> <span className="text-blue-600 font-mono">${(data.close * 1.5).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+          </div>
         </div>
       );
     }
@@ -1044,7 +1115,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                               </div>
                             ) : (
                               <div className={cn("prose prose-xs max-w-none", formRisk === RiskProfile.AGGRESSIVE ? "text-red-800" : formRisk === RiskProfile.MODERATE ? "text-amber-800" : "text-green-800")}>
-                                <Markdown>{riskAnalysisText || ""}</Markdown>
+                                <ReactMarkdown>{riskAnalysisText || ""}</ReactMarkdown>
                               </div>
                             )}
                           </div>
@@ -1282,14 +1353,19 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
           <div className="flex items-center gap-6">
             <div className="hidden lg:flex items-center gap-6 border-r border-slate-200 pr-6">
               <div className="text-right">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Liquidez</span>
-                <span className="text-xl font-bold text-slate-900">${balance.toLocaleString(undefined, { minimumFractionDigits: 0 })}</span>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Capital Total</span>
+                <span className="text-xl font-bold text-slate-900">${(balance + portfolio.reduce((a, b) => a + b.value, 0)).toLocaleString(undefined, { minimumFractionDigits: 0 })}</span>
               </div>
               <div className="text-right">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">PnL Hoy</span>
-                <span className={cn("text-xl font-bold", currentPnl >= 0 ? "text-green-600" : "text-red-500")}>
-                  {currentPnl >= 0 ? "+" : ""}{currentPnlPercent.toFixed(2)}%
-                </span>
+                <div className={cn("flex flex-col items-end", currentPnl >= 0 ? "text-green-600" : "text-red-500")}>
+                  <span className="text-xl font-bold leading-none">
+                    {currentPnl >= 0 ? "+" : ""}{currentPnlPercent.toFixed(2)}%
+                  </span>
+                  <span className="text-[10px] font-bold mt-1 opacity-80">
+                    {currentPnl >= 0 ? "+" : ""}${Math.abs(currentPnl).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -1583,7 +1659,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                             </div>
                           ) : assetAnalysis && (
                             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="markdown-body text-xs text-white/90 leading-relaxed font-medium">
-                               <Markdown>{assetAnalysis}</Markdown>
+                               <ReactMarkdown>{assetAnalysis || ""}</ReactMarkdown>
                             </motion.div>
                           )}
                        </div>
@@ -1735,8 +1811,8 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                          className="prose prose-slate max-w-none text-slate-600 space-y-6"
                        >
                           <div className="bg-blue-50/50 rounded-3xl p-8 border border-blue-100">
-                             <div className="markdown-body text-xs leading-[1.8] font-medium">
-                                <Markdown>{globalAnalysis}</Markdown>
+                             <div className="markdown-body text-xs leading-[1.8] font-medium whitespace-pre-wrap">
+                                <ReactMarkdown>{globalAnalysis || ""}</ReactMarkdown>
                              </div>
                           </div>
                           
@@ -1910,7 +1986,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                              </div>
                            ) : assetAnalysis && (
                              <div className="markdown-body text-[10px] leading-relaxed text-slate-700">
-                                <Markdown>{assetAnalysis}</Markdown>
+                                <ReactMarkdown>{assetAnalysis || ""}</ReactMarkdown>
                              </div>
                            )}
                         </motion.div>
@@ -1923,6 +1999,16 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                             <div className="flex items-center gap-3">
                                <div className="w-2 h-2 rounded-full" style={{ backgroundColor: SECTOR_HEX_COLORS[asset.sector] || "#cbd5e1" }} />
                                <span className="text-[11px] font-bold text-slate-700 tracking-tight">{asset.name}</span>
+                            </div>
+                            <div className="text-right">
+                               <div className="text-[13px] font-bold text-slate-900 tracking-tight">${asset.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                               <div className={cn(
+                                 "text-[10px] font-bold flex items-center justify-end gap-1 mt-0.5",
+                                 asset.changePercent >= 0 ? "text-green-600" : "text-red-500"
+                               )}>
+                                 {asset.changePercent >= 0 ? <TrendingUp className="w-2.5 h-2.5" /> : <TrendingDown className="w-2.5 h-2.5" />}
+                                 {asset.changePercent >= 0 ? "+" : ""}{asset.changePercent.toFixed(2)}%
+                               </div>
                             </div>
                             <div className="text-right">
                                <div className="text-[11px] font-bold text-slate-900">${asset.value.toLocaleString(undefined, { maximumFractionDigits: 0 })}</div>
@@ -2108,7 +2194,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                     <div className="absolute top-0 right-0 p-4 opacity-10 pointer-events-none">
                        <Activity className="w-24 h-24 text-purple-600" />
                     </div>
-                    <h4 className="text-xs font-bold text-slate-900 uppercase tracking-widest mb-6 border-l-4 border-purple-600 pl-4 font-mono">MATRIZ_DE_VOLATILIDAD_IA</h4>
+                    <h4 className="text-xs font-bold text-slate-900 uppercase tracking-widest mb-6 border-l-4 border-purple-600 pl-4 font-mono">MATRIZ_DE_VOLATILIDAD_IA_PERSONALIZADA</h4>
                     
                     <div className="bg-slate-50 border border-slate-100 rounded-2xl p-6 mb-8 relative z-10">
                        <h5 className="text-[10px] font-bold text-slate-900 uppercase tracking-wider mb-2 flex items-center gap-2">
@@ -2120,17 +2206,29 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                     </div>
 
                     <div className="grid grid-cols-3 gap-4 relative z-10">
-                       {mlMetrics?.confusionMatrix.flat().map((v, i) => (
-                         <motion.button 
-                           key={i} 
-                           whileTap={{ scale: 0.95 }}
-                           whileHover={{ y: -2 }}
-                           onClick={() => setSelectedNode(i)}
-                           className={cn(
-                             "aspect-square rounded-2xl flex flex-col items-center justify-center transition-all cursor-pointer overflow-hidden relative shadow-sm border",
-                             selectedNode === i ? "bg-blue-600 border-blue-700 text-white" : "bg-white border-slate-100 group hover:bg-slate-50"
-                           )}
-                         >
+                       {mlMetrics?.confusionMatrix.flat().map((v, i) => {
+                         const isHighlighted = (
+                           (config.riskProfile === RiskProfile.AGGRESSIVE && i === 8) || 
+                           (config.riskProfile === RiskProfile.MODERATE && i === 4) ||  
+                           (config.riskProfile === RiskProfile.CONSERVATIVE && i === 0)
+                         );
+                         const highlightColor = config.riskProfile === RiskProfile.AGGRESSIVE ? "bg-red-500 border-red-600" : 
+                                               config.riskProfile === RiskProfile.MODERATE ? "bg-amber-500 border-amber-600" : 
+                                               "bg-green-600 border-green-700";
+                         return (
+                          <motion.button 
+                            key={i} 
+                            whileTap={{ scale: 0.95 }}
+                            whileHover={{ y: -2 }}
+                            onClick={() => setSelectedNode(i)}
+                            className={cn(
+                              "aspect-square rounded-2xl flex flex-col items-center justify-center transition-all cursor-pointer overflow-hidden relative shadow-sm border",
+                              selectedNode === i ? "bg-blue-600 border-blue-700 text-white" : 
+                              isHighlighted ? `${highlightColor} text-white ring-4 ring-offset-2 ring-blue-100 shadow-xl` :
+                              "bg-white border-slate-100 group hover:bg-slate-50"
+                            )}
+                          >
+                             {isHighlighted && <div className="absolute top-2 right-2"><div className="w-2 h-2 bg-white rounded-full animate-ping" /></div>}
                             <span className={cn(
                               "text-2xl font-bold transition-all",
                               selectedNode === i ? "text-white" : "text-slate-900 group-hover:scale-110 shadow-sm"
@@ -2140,7 +2238,56 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                               selectedNode === i ? "text-blue-100" : "text-slate-400"
                             )}>PULSO_{i+1}</span>
                          </motion.button>
-                       ))}
+                         );
+                       })}
+                    </div>
+
+                    <div className="mt-10 space-y-6">
+                       <div>
+                          <h5 className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2">
+                             <TrendingUp className="w-3 h-3 text-blue-600" /> VOLATILIDAD_POR_SECTOR
+                          </h5>
+                          <div className="grid grid-cols-2 gap-3">
+                             {config.sectors.map(sector => (
+                               <div key={sector} className="p-3 bg-slate-50 border border-slate-100 rounded-xl flex items-center justify-between">
+                                  <span className="text-[10px] font-bold text-slate-600">{sector}</span>
+                                  <div className="flex items-center gap-2">
+                                     <div className="h-1.5 w-12 bg-slate-200 rounded-full overflow-hidden">
+                                        <div className={cn("h-full rounded-full w-[60%] bg-blue-500")} />
+                                     </div>
+                                  </div>
+                               </div>
+                             ))}
+                          </div>
+                       </div>
+
+                       <div>
+                          <h5 className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2">
+                             <ShieldAlert className="w-3 h-3 text-purple-600" /> RIESGO_INDIVIDUAL_ACTIVOS
+                          </h5>
+                          <div className="space-y-2">
+                             {portfolio.slice(0, 4).map(item => (
+                               <div key={item.symbol} className="flex items-center justify-between p-3 border-b border-slate-50">
+                                  <div className="flex items-center gap-3">
+                                     <div className={cn(
+                                       "w-1.5 h-1.5 rounded-full",
+                                       (item.volatilityATR || 0) > 2 ? "bg-red-500" : "bg-green-500"
+                                     )} />
+                                     <span className="text-[11px] font-bold text-slate-900">{item.symbol}</span>
+                                  </div>
+                                  <div className="flex items-center gap-4">
+                                     <span className="text-[10px] text-slate-400">Beta: {(1 + Math.random() * 0.5).toFixed(2)}</span>
+                                     <span className={cn(
+                                       "text-[9px] font-black px-2 py-0.5 rounded uppercase tracking-tighter",
+                                       (item.volatilityATR || 0) > 2 ? "bg-red-50 text-red-600" : "bg-green-50 text-green-600"
+                                     )}>
+                                        {(item.volatilityATR || 0) > 2 ? "Volátil" : "Estable"}
+                                     </span>
+                                  </div>
+                               </div>
+                             ))}
+                          </div>
+                       </div>
                     </div>
 
                     {selectedNode !== null && (
@@ -2211,11 +2358,7 @@ Mantén el Plazo. La configuración es "Top Tier". Solo ajusta si el sentimiento
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                       <XAxis dataKey="name" hide />
                       <YAxis axisLine={false} tickLine={false} stroke="#94a3b8" tick={{ fontSize: 10, fill: '#94a3b8' }} domain={['auto', 'auto']} />
-                      <Tooltip 
-                        contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}
-                        labelStyle={{ display: 'none' }}
-                        formatter={(value: any) => [`$${parseFloat(value).toLocaleString()}`, "Balance Total"]}
-                      />
+                      <Tooltip content={<CustomTooltip />} />
                       <Area type="monotone" dataKey="value" stroke="#2563eb" strokeWidth={3} fillOpacity={1} fill="url(#historyGradient)" />
                     </AreaChart>
                   </ResponsiveContainer>
